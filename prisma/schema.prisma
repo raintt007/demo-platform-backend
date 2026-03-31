@@ -1,0 +1,333 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+/// =========================
+/// 枚举定义
+/// =========================
+
+/// 用户状态
+enum UserStatus {
+  DISABLED
+  ENABLED
+}
+
+/// 性别
+enum Gender {
+  UNKNOWN
+  MALE
+  FEMALE
+}
+
+/// 认证类型
+enum AuthType {
+  WECHAT_MINIPROGRAM
+  PHONE
+  PASSWORD
+  EMAIL
+  DOUYIN
+  USERNAME
+}
+
+/// 认证提供商
+enum AuthProvider {
+  WECHAT
+  LOCAL
+  DOUYIN
+}
+
+/// 文章状态
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+  OFFLINE
+}
+
+/// 媒体状态
+enum MediaStatus {
+  DISABLED
+  ENABLED
+}
+
+/// 存储类型
+enum StorageType {
+  LOCAL
+  OSS
+  COS
+  S3
+}
+
+/// =========================
+/// 用户模块
+/// =========================
+
+/// 用户主表（平台统一用户主体）
+/// 只表示“系统中的一个用户”，不直接存登录方式
+model User {
+  id             Int          @id @default(autoincrement()) // 用户唯一ID（主键）
+  status         UserStatus   @default(ENABLED) // 用户状态
+  lastLoginAt    DateTime?    // 最后登录时间
+  remark         String?      @db.VarChar(255) // 备注
+  createdAt      DateTime     @default(now()) // 创建时间
+  updatedAt      DateTime     @updatedAt // 更新时间（自动更新）
+
+  profile        UserProfile? // 一对一：用户资料
+  auths          UserAuth[]   // 一对多：登录认证方式
+  userRoles      UserRole[]   // 一对多：用户角色关系
+
+  articles       Article[]    @relation("ArticleAuthor")
+  uploadedFiles  MediaFile[]  @relation("MediaUploader")
+}
+
+/// 用户资料表（非核心信息）
+/// 存储用户可变、展示类信息（昵称、头像等）
+model UserProfile {
+  id             Int        @id @default(autoincrement()) // 主键
+  userId         Int        @unique // 关联用户ID（唯一，表示一对一）
+  nickname       String?    @db.VarChar(100) // 昵称
+  realName       String?    @db.VarChar(50) // 真实姓名
+  avatarFileId   Int?       // 头像媒体文件ID
+  gender         Gender?    // 性别
+  birthday       DateTime?  // 生日
+  phone          String?    @db.VarChar(20) // 联系手机号（展示/资料用途）
+  email          String?    @db.VarChar(100) // 联系邮箱（展示/资料用途）
+  province       String?    @db.VarChar(50) // 省份
+  city           String?    @db.VarChar(50) // 城市
+  bio            String?    @db.Text // 个人简介（长文本）
+  createdAt      DateTime   @default(now()) // 创建时间
+  updatedAt      DateTime   @updatedAt // 更新时间
+
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  avatarFile     MediaFile? @relation("UserAvatar", fields: [avatarFileId], references: [id], onDelete: SetNull)
+
+  @@index([avatarFileId])
+  @@map("user_profile")
+}
+
+/// 用户认证表（登录凭证 / 第三方认证）
+/// 用于支持多种登录方式（微信 / 手机号 / 密码 / 抖音等）
+model UserAuth {
+  id               Int           @id @default(autoincrement()) // 主键
+  userId           Int           // 关联用户ID
+
+  authType         AuthType      // 登录类型
+  provider         AuthProvider? // 提供商
+  providerUserId   String?       @db.VarChar(100) // 第三方唯一ID（如 openid / 抖音id）
+  unionId          String?       @db.VarChar(100) // 微信 unionId（用于多端统一身份）
+
+  identifier       String?       @db.VarChar(100) // 登录标识（手机号 / 用户名 / 邮箱）
+  credential       String?       @db.VarChar(255) // 凭证（密码hash / token等）
+  credentialSalt   String?       @db.VarChar(100) // 预留：密码盐（如后续有需要）
+  isVerified       Boolean       @default(false) // 是否已验证（手机号/邮箱）
+  verifiedAt       DateTime?     // 验证时间
+  lastUsedAt       DateTime?     // 最后一次使用该认证方式登录时间
+  createdAt        DateTime      @default(now()) // 创建时间
+  updatedAt        DateTime      @updatedAt // 更新时间
+
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([authType])
+  @@index([provider])
+  @@index([unionId])
+
+  @@unique([authType, identifier])
+  @@unique([provider, providerUserId])
+
+  @@map("user_auth")
+}
+
+/// =========================
+/// 权限模块
+/// =========================
+
+/// 角色表（权限系统）
+model Role {
+  id            Int              @id @default(autoincrement()) // 主键
+  name          String           @unique @db.VarChar(50) // 角色名称（如：管理员）
+  code          String           @unique @db.VarChar(50) // 角色编码（如：admin）
+  description   String?          @db.VarChar(255) // 角色描述
+  createdAt     DateTime         @default(now()) // 创建时间
+  updatedAt     DateTime         @updatedAt // 更新时间
+
+  userRoles     UserRole[]
+  rolePerms     RolePermission[]
+
+  @@map("role")
+}
+
+/// 权限表
+model Permission {
+  id            Int              @id @default(autoincrement())
+  name          String           @db.VarChar(100) // 权限名称
+  code          String           @unique @db.VarChar(100) // 权限编码，如 article:create
+  module        String?          @db.VarChar(50) // 所属模块
+  description   String?          @db.VarChar(255)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  rolePerms     RolePermission[]
+
+  @@index([module])
+  @@map("permission")
+}
+
+/// 用户-角色关系表（多对多）
+model UserRole {
+  id            Int         @id @default(autoincrement())
+  userId        Int
+  roleId        Int
+  createdAt     DateTime    @default(now())
+
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role          Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_role")
+}
+
+/// 角色-权限关系表（多对多）
+model RolePermission {
+  id            Int         @id @default(autoincrement())
+  roleId        Int
+  permissionId  Int
+  createdAt     DateTime    @default(now())
+
+  role          Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission    Permission  @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permission")
+}
+
+/// =========================
+/// 内容模块
+/// =========================
+
+/// 文章
+model Article {
+  id             Int             @id @default(autoincrement()) // 主键ID
+  authorId       Int?            // 作者用户ID，可为空（管理员代发时可空）
+  title          String          @db.VarChar(200) // 文章标题
+  slug           String?         @unique @db.VarChar(200) // URL标识
+  summary        String?         @db.VarChar(500) // 文章摘要
+  content        String?         @db.LongText // 文章内容，富文本/HTML/Markdown渲染后内容
+  contentType    String          @default("html") @db.VarChar(20) // html / markdown / text
+  coverImageId   Int?            // 封面图片ID
+  status         ArticleStatus   @default(DRAFT) // 状态
+  isTop          Boolean         @default(false) // 是否置顶
+  sortOrder      Int             @default(0) // 排序值，越大越靠前
+  viewCount      Int             @default(0) // 浏览量
+  likeCount      Int             @default(0) // 点赞量
+  publishedAt    DateTime?       // 发布时间
+  deletedAt      DateTime?       // 软删除时间
+  createdAt      DateTime        @default(now()) // 创建时间
+  updatedAt      DateTime        @updatedAt // 更新时间
+
+  author         User?           @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  coverImage     MediaFile?      @relation("ArticleCover", fields: [coverImageId], references: [id], onDelete: SetNull)
+  articleImages  ArticleImage[]
+  categories     ArticleCategoryRel[]
+
+  @@index([authorId])
+  @@index([coverImageId])
+  @@index([status, publishedAt])
+  @@index([isTop, sortOrder])
+  @@index([deletedAt])
+  @@map("article")
+}
+
+/// 文章分类
+model ArticleCategory {
+  id            Int                  @id @default(autoincrement())
+  name          String               @db.VarChar(50)
+  slug          String?              @unique @db.VarChar(50)
+  sortOrder     Int                  @default(0)
+  status        Int                  @default(1) // 1启用 0禁用
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  articles      ArticleCategoryRel[]
+
+  @@index([status, sortOrder])
+  @@map("article_category")
+}
+
+/// 文章分类关联表
+model ArticleCategoryRel {
+  id            Int             @id @default(autoincrement())
+  articleId     Int
+  categoryId    Int
+
+  article       Article         @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  category      ArticleCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, categoryId])
+  @@index([articleId])
+  @@index([categoryId])
+  @@map("article_category_rel")
+}
+
+/// 文章图片表
+model ArticleImage {
+  id            Int        @id @default(autoincrement())
+  articleId     Int
+  imageId       Int
+  sortOrder     Int        @default(0)
+  remark        String?    @db.VarChar(255)
+  createdAt     DateTime   @default(now())
+
+  article       Article    @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  image         MediaFile  @relation("ArticleImageFile", fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@index([articleId])
+  @@index([imageId])
+  @@map("article_image")
+}
+
+/// =========================
+/// 媒体资源模块
+/// =========================
+
+model MediaFile {
+  id             Int           @id @default(autoincrement()) // 主键ID
+  uploaderId     Int?          // 上传者用户ID
+  fileName       String        @db.VarChar(255) // 原始文件名
+  fileExt        String?       @db.VarChar(20) // 文件扩展名，如 jpg png webp
+  mimeType       String?       @db.VarChar(100) // MIME类型
+  fileSize       BigInt?       // 文件大小，单位字节
+  storageType    StorageType   @default(LOCAL) // 存储类型
+  filePath       String        @db.VarChar(500) // 文件相对路径或存储路径
+  fileUrl        String        @db.VarChar(1000) // 可访问URL
+  width          Int?          // 图片宽度
+  height         Int?          // 图片高度
+  hash           String?       @db.VarChar(100) // 文件哈希，用于去重
+  bizType        String?       @db.VarChar(50) // article/avatar/banner等
+  status         MediaStatus   @default(ENABLED) // 状态
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  uploader       User?         @relation("MediaUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
+  userAvatars    UserProfile[] @relation("UserAvatar")
+  articleCovers  Article[]     @relation("ArticleCover")
+  articleImages  ArticleImage[] @relation("ArticleImageFile")
+
+  @@index([uploaderId])
+  @@index([bizType])
+  @@index([hash])
+  @@index([status])
+  @@map("media_file")
+}
